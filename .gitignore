@@ -1,1 +1,6 @@
 /.clinerules
+internal/auth/mocks/
+internal/authz/mocks/
+internal/storage/mocks/
+internal/sync/mocks/
+internal/user/mocks/
