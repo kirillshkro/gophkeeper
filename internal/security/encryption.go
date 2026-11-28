@@ -8,9 +8,9 @@ import (
 )
 
 const (
-	// masterKeyLen is the length in bytes of the master key used for
+	// MasterKeyLen is the length in bytes of the master key used for
 	// encryption (32 bytes = AES-256).
-	masterKeyLen = 32
+	MasterKeyLen = 32
 	// gcmNonceLen is the length in bytes of the random AES-GCM nonce
 	// (12 bytes, the standard GCM nonce length, recommended by NIST
 	// SP 800-38D).
@@ -31,7 +31,7 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 }
 
 // Encrypt encrypts plain with AES-256-GCM (an AEGS algorithm) using the
-// master key (exactly masterKeyLen bytes). The returned slice is the
+// master key (exactly MasterKeyLen bytes). The returned slice is the
 // gcmNonceLen-byte nonce concatenated with the ciphertext and the
 // gcmTagLen-byte authentication tag.
 //
@@ -88,7 +88,7 @@ func Decrypt(ciphertext, key []byte) ([]byte, error) {
 
 // validateKey checks that the key is present and has the required length.
 func validateKey(key []byte) error {
-	if key == nil || len(key) != masterKeyLen {
+	if len(key) != MasterKeyLen {
 		return ErrKeyInvalid
 	}
 	return nil
