@@ -28,5 +28,5 @@ require (
 	gorm.io/gen v0.3.29 // indirect
 	gorm.io/gorm v1.31.2 // indirect
 	gorm.io/hints v1.1.0 // indirect
-	gorm.io/plugin/dbresolver v1.5.3 // indirect
+	gorm.io/plugin/dbresolver v1.6.2 // indirect
 )
