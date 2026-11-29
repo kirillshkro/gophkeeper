@@ -25,5 +25,5 @@ type Item struct {
 	// Metadata is the item metadata as a JSON document.
 	Metadata string `gorm:"type:text"`
 	// Payload is the encrypted type-specific payload of the item.
-	Payload []byte `gorm:"type:blob"`
+	Payload []byte
 }
