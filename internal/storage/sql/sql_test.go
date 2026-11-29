@@ -1,44 +1,50 @@
-// Tests for the SQL storage adapter (tests-specs sections 3.3 "GORM Gen /
-// SQLite" and 3.4 "Data integrity").
+// Tests for the SQL storage adapter (tests-specs sections 3.3 "GORM Gen"
+// and 3.4 "Data integrity").
 //
-// The adapter is exercised against a SQLite database file in t.TempDir():
-// an in-memory database would be shared across the connections of the GORM
-// pool and is not deterministic between tests, so a temp file gives clean
-// isolation. Every error is checked through errors.Is against the format
+// The adapter is exercised against a PostgreSQL instance provided by
+// docker-compose.yml. The connection parameters are read from the SQL_*
+// environment variables; when the password is not set the tests are skipped
+// so the package can be built and run without a database. Every test runs on
+// a clean database: SetupTest truncates the items table, so each test sees an
+// empty store. Every error is checked through errors.Is against the format
 // sentinels.
 package sql
 
 import (
+	"bytes"
 	"errors"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
 
 	"github.com/kirillshkro/gophkeeper/internal/data"
 	"github.com/kirillshkro/gophkeeper/internal/storage/format"
+	"github.com/kirillshkro/gophkeeper/internal/storage/sql/model"
 )
 
 // SQLSuite is a testify suite for the SQL adapter: every test runs on a
-// fresh database provisioned by SetupTest.
+// fresh, empty database provisioned by SetupTest.
 type SQLSuite struct {
 	suite.Suite
 	storage *SQL
-	dbPath  string
+	dsn     string
 }
 
-// SetupTest creates a fresh SQLite database and storage in a temp directory.
+// SetupTest creates storage against the PostgreSQL instance and truncates the
+// items table so every test starts from an empty store.
 func (s *SQLSuite) SetupTest() {
-	dir := s.T().TempDir()
-	s.dbPath = filepath.Join(dir, "gophkeeper.db")
-	storage, err := New(s.dbPath, testKey, testOwnerID, slog.Default())
+	requireDSN(s.T())
+	s.dsn = testDSN()
+	storage, err := New(s.dsn, testKey, testOwnerID, slog.Default())
 	if err != nil {
 		s.T().Fatalf("sql.New: %v", err)
 	}
 	s.storage = storage
+	db := openTestDB(s.T(), s.dsn)
+	if err := db.Delete(&model.Item{}).Error; err != nil {
+		s.T().Fatalf("delete all items: %v", err)
+	}
 }
 
 // TestStorage_SQL runs the SQL adapter suite.
@@ -101,19 +107,21 @@ func (s *SQLSuite) TestCRUDAndList() {
 }
 
 // TestPayloadNotInPlaintext checks that the sensitive data is encrypted in
-// the database file: the password never appears in clear.
+// the database: the raw payload column never contains the plaintext secret.
 func (s *SQLSuite) TestPayloadNotInPlaintext() {
 	const secret = "super-secret-password-42"
 	item := newTestCredential(s.T(), "login", secret, testOwnerID)
 	if err := s.storage.Save(item); err != nil {
 		s.T().Fatalf("Save: %v", err)
 	}
-	data, err := os.ReadFile(s.dbPath)
-	if err != nil {
-		s.T().Fatalf("ReadFile: %v", err)
+
+	var row model.Item
+	db := openTestDB(s.T(), s.dsn)
+	if err := db.Model(&model.Item{}).Where("id = ?", item.ID()).First(&row).Error; err != nil {
+		s.T().Fatalf("load row: %v", err)
 	}
-	if strings.Contains(string(data), secret) {
-		s.T().Fatalf("payload stored in plaintext in the database file")
+	if bytes.Contains(row.Payload, []byte(secret)) {
+		s.T().Fatalf("payload stored in plaintext in the database")
 	}
 }
 
@@ -123,8 +131,9 @@ func (s *SQLSuite) TestCorruptPayload() {
 	if err := s.storage.Save(item); err != nil {
 		s.T().Fatalf("Save: %v", err)
 	}
+	// Overwrite the encrypted payload with garbage bytes so decryption fails.
 	if _, err := s.storage.q.Item.itemDo.Where(s.storage.q.Item.ID.Eq(item.ID())).
-		UpdateColumn(s.storage.q.Item.Payload, 00112233); err != nil {
+		UpdateColumn(s.storage.q.Item.Payload, []byte{0x00, 0x01, 0x02}); err != nil {
 		s.T().Fatalf("corrupt payload: %v", err)
 	}
 

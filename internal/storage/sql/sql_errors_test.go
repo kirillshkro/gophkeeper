@@ -1,68 +1,107 @@
 // Tests for the SQL storage adapter: error paths and corrupted data
-// (tests-specs sections 3.3 "GORM Gen / SQLite" and 3.5 "Logging and
-// security").
+// (tests-specs sections 3.3 "GORM Gen" and 3.5 "Logging and security").
 //
-// The adapter is exercised against a SQLite database file in t.TempDir():
-// an in-memory database would be shared across the connections of the GORM
-// pool and is not deterministic between tests, so a temp file gives clean
-// isolation. Every error is checked through errors.Is against the format
+// The adapter is exercised against the PostgreSQL instance provided by
+// docker-compose.yml; every test runs on a clean database (see SetupTest in
+// sql_test.go). Every error is checked through errors.Is against the format
 // sentinels.
 package sql
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"sync"
-	"testing"
+	"time"
+
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 
 	"github.com/kirillshkro/gophkeeper/internal/security"
 	"github.com/kirillshkro/gophkeeper/internal/storage/format"
 	"github.com/kirillshkro/gophkeeper/internal/storage/sql/model"
-
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 )
 
-// TestNewInvalidDSN checks that New returns an error when the database file
-// cannot be created.
+// TestNewInvalidDSN checks that New returns an error when the database cannot
+// be reached (unreachable host/port).
 func (s *SQLSuite) TestNewInvalidDSN() {
-	_, err := New(filepath.Join(s.T().TempDir(), "no-such-dir", "db.sqlite"), testKey, testOwnerID, slog.Default())
+	requireDSN(s.T())
+	dsn := fmt.Sprintf("postgres://%s:%s@127.0.0.1:1/%s?sslmode=disable&connect_timeout=1",
+		envValue(envSQLUser, "postgres"), envValue(envSQLPassword, ""), envValue(envSQLDB, "gophkeeper"))
+	_, err := New(dsn, testKey, testOwnerID, slog.Default())
 	if err == nil {
 		s.T().Fatal("New: expected an error, got nil")
 	}
 }
 
-// TestNewAutoMigrateFailure checks that New returns an error when the
-// migration cannot be applied (the database file is read-only).
+// TestNewAutoMigrateFailure checks that New returns an error when the database
+// does not exist (the migration cannot be applied).
 func (s *SQLSuite) TestNewAutoMigrateFailure() {
-	dir := s.T().TempDir()
-	path := filepath.Join(dir, "gophkeeper.db")
-	if err := os.WriteFile(path, []byte{}, 0o644); err != nil {
-		s.T().Fatalf("WriteFile: %v", err)
-	}
-	if err := os.Chmod(path, 0o400); err != nil {
-		s.T().Fatalf("Chmod: %v", err)
-	}
-	if _, err := New(path, testKey, testOwnerID, slog.Default()); err == nil {
+	requireDSN(s.T())
+	dsn := fmt.Sprintf("postgres://%s:%s@%s:%s/nonexistent-db-%d?sslmode=disable",
+		envValue(envSQLUser, "postgres"), envValue(envSQLPassword, ""),
+		envValue(envSQLHost, "127.0.0.1"), envValue(envSQLPort, "5432"), time.Now().UnixNano())
+	_, err := New(dsn, testKey, testOwnerID, slog.Default())
+	if err == nil {
 		s.T().Fatal("New: expected an error, got nil")
 	}
 }
 
-// TestWriteFailure checks that write failures are returned to the caller:
-// the storage is rebound to a read-only database connection, so reads keep
-// working while every write fails.
+// TestWriteFailure checks that write failures are returned to the caller: the
+// storage is rebound to a read-only role, so reads keep working while every
+// write fails.
 func (s *SQLSuite) TestWriteFailure() {
+	requireDSN(s.T())
 	item := newTestCredential(s.T(), "login", "password", testOwnerID)
 	if err := s.storage.Save(item); err != nil {
 		s.T().Fatalf("Save: %v", err)
 	}
-	dbRO, err := gorm.Open(sqlite.Open("file:"+s.dbPath+"?mode=ro"), &gorm.Config{})
+
+	// Create a read-only role and rebind the storage to it. The role is
+	// dropped again in a defer so a failed run does not leave it behind.
+	const roUser, roPassword = "gophkeeper_ro", "ro-secret"
+	dbName := envValue(envSQLDB, "gophkeeper")
+	db := openTestDB(s.T(), s.dsn)
+	// Remove any role left over from a previous failed run. These statements
+	// are idempotent; errors are ignored because the role may not exist.
+	cleanup := []string{
+		"REVOKE SELECT ON items FROM " + roUser,
+		"REVOKE CONNECT ON DATABASE " + dbName + " FROM " + roUser,
+		"REVOKE USAGE ON SCHEMA public FROM " + roUser,
+		"DROP ROLE IF EXISTS " + roUser,
+	}
+	for _, stmt := range cleanup {
+		db.Exec(stmt) //nolint:errcheck // idempotent cleanup, ignore errors
+	}
+	if err := db.Exec("CREATE ROLE " + roUser + " LOGIN PASSWORD '" + roPassword + "'").Error; err != nil {
+		s.T().Fatalf("create role: %v", err)
+	}
+	if err := db.Exec("GRANT CONNECT ON DATABASE " + dbName + " TO " + roUser).Error; err != nil {
+		s.T().Fatalf("grant connect: %v", err)
+	}
+	if err := db.Exec("GRANT USAGE ON SCHEMA public TO " + roUser).Error; err != nil {
+		s.T().Fatalf("grant usage: %v", err)
+	}
+	if err := db.Exec("GRANT SELECT ON items TO " + roUser).Error; err != nil {
+		s.T().Fatalf("grant select: %v", err)
+	}
+	// Clean up the role regardless of how the test ends: revoke the grants
+	// (so the role has no dependents) and then drop it. Errors are ignored
+	// because the role may not exist if creation failed earlier.
+	defer func() {
+		for _, stmt := range cleanup {
+			db.Exec(stmt) //nolint:errcheck // idempotent cleanup, ignore errors
+		}
+	}()
+
+	roDSN := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable",
+		roUser, roPassword, envValue(envSQLHost, "127.0.0.1"), envValue(envSQLPort, "5432"), envValue(envSQLDB, "gophkeeper"))
+	dbRO, err := gorm.Open(postgres.Open(roDSN), &gorm.Config{})
 	if err != nil {
-		s.T().Fatalf("gorm.Open: %v", err)
+		s.T().Fatalf("gorm.Open (read-only): %v", err)
 	}
 	s.storage.q = Use(dbRO)
+
 	another := newTestCredential(s.T(), "login2", "password2", testOwnerID)
 	if err := s.storage.Save(another); err == nil {
 		s.T().Fatal("Save: expected an error, got nil")
@@ -75,17 +114,37 @@ func (s *SQLSuite) TestWriteFailure() {
 	if err := s.storage.Delete(item.ID()); err == nil {
 		s.T().Fatal("Delete: expected an error, got nil")
 	}
+	// Reads keep working on the read-only connection.
+	if _, err := s.storage.Get(item.ID()); err != nil {
+		s.T().Fatalf("Get (read-only): %v", err)
+	}
 }
 
-// TestCorruptDatabase checks that a corrupted database (truncated file)
-// returns errors, not panics, on every read operation.
-func (s *SQLSuite) TestCorruptDatabase() {
-	item := newTestCredential(s.T(), "login", "password", testOwnerID)
-	if err := s.storage.Save(item); err != nil {
-		s.T().Fatalf("Save: %v", err)
+// TestDatabaseUnavailable checks that when the database is unavailable, Ping
+// reports it and every storage method returns an error instead of panicking.
+func (s *SQLSuite) TestDatabaseUnavailable() {
+	requireDSN(s.T())
+	unreachable := fmt.Sprintf("postgres://%s:%s@127.0.0.1:1/%s?sslmode=disable&connect_timeout=1",
+		envValue(envSQLUser, "postgres"), envValue(envSQLPassword, ""), envValue(envSQLDB, "gophkeeper"))
+	// DisableAutomaticPing so that Open does not fail on the unreachable host;
+	// the unavailability is detected with an explicit Ping.
+	db, err := gorm.Open(postgres.Open(unreachable), &gorm.Config{DisableAutomaticPing: true})
+	if err != nil {
+		s.T().Fatalf("gorm.Open: %v", err)
 	}
-	if err := os.Truncate(s.dbPath, 0); err != nil {
-		s.T().Fatalf("Truncate: %v", err)
+	sqlDB, err := db.DB()
+	if err != nil {
+		s.T().Fatalf("db.DB: %v", err)
+	}
+	if err := sqlDB.Ping(); err == nil {
+		s.T().Fatal("Ping: expected an error for the unavailable database, got nil")
+	}
+	// Rebind the storage to the unavailable database and verify that every
+	// operation returns an error instead of panicking.
+	s.storage.q = Use(db)
+	item := newTestCredential(s.T(), "login", "password", testOwnerID)
+	if err := s.storage.Save(item); err == nil {
+		s.T().Fatal("Save: expected an error, got nil")
 	}
 	if _, err := s.storage.Get(item.ID()); err == nil {
 		s.T().Fatal("Get: expected an error, got nil")
@@ -93,17 +152,11 @@ func (s *SQLSuite) TestCorruptDatabase() {
 	if _, err := s.storage.List(testOwnerID); err == nil {
 		s.T().Fatal("List: expected an error, got nil")
 	}
-	updated := newTestCredential(s.T(), "login", "other", testOwnerID)
-	setID(updated, item.ID())
-	if err := s.storage.Update(item.ID(), updated); err == nil {
+	if err := s.storage.Update(item.ID(), item); err == nil {
 		s.T().Fatal("Update: expected an error, got nil")
 	}
 	if err := s.storage.Delete(item.ID()); err == nil {
 		s.T().Fatal("Delete: expected an error, got nil")
-	}
-	another := newTestCredential(s.T(), "login2", "password2", testOwnerID)
-	if err := s.storage.Save(another); err == nil {
-		s.T().Fatal("Save: expected an error, got nil")
 	}
 }
 
@@ -149,25 +202,6 @@ func (s *SQLSuite) TestConcurrentUpdates() {
 	}
 }
 
-// openTestDB opens the SQLite database at path for raw row manipulation.
-func openTestDB(t *testing.T, path string) *gorm.DB {
-	t.Helper()
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("gorm.Open: %v", err)
-	}
-	return db
-}
-
-// insertRow inserts a raw row into the items table.
-func insertRow(t *testing.T, path string, row *model.Item) {
-	t.Helper()
-	db := openTestDB(t, path)
-	if err := db.Table("items").Save(row).Error; err != nil {
-		t.Fatalf("insert row: %v", err)
-	}
-}
-
 // TestCorruptTypeRow checks that a row with an unknown type is reported as
 // corrupted data on Get and List.
 func (s *SQLSuite) TestCorruptTypeRow() {
@@ -175,7 +209,7 @@ func (s *SQLSuite) TestCorruptTypeRow() {
 	if err != nil {
 		s.T().Fatalf("Encrypt: %v", err)
 	}
-	insertRow(s.T(), s.dbPath, &model.Item{
+	insertRow(s.T(), s.dsn, &model.Item{
 		ID: "corrupt-type", OwnerID: testOwnerID, Type: "unknown", Version: 1, Payload: payload,
 		Metadata: "{}",
 	})
@@ -194,7 +228,7 @@ func (s *SQLSuite) TestCorruptMetadataRow() {
 	if err != nil {
 		s.T().Fatalf("Encrypt: %v", err)
 	}
-	insertRow(s.T(), s.dbPath, &model.Item{
+	insertRow(s.T(), s.dsn, &model.Item{
 		ID: "corrupt-metadata", OwnerID: testOwnerID, Type: "credential", Version: 1, Payload: payload,
 		Metadata: "{invalid",
 	})
@@ -210,7 +244,7 @@ func (s *SQLSuite) TestCorruptPayloadRow() {
 	if err != nil {
 		s.T().Fatalf("Encrypt: %v", err)
 	}
-	insertRow(s.T(), s.dbPath, &model.Item{
+	insertRow(s.T(), s.dsn, &model.Item{
 		ID: "corrupt-payload", OwnerID: testOwnerID, Type: "binary", Version: 1, Payload: payload,
 		Metadata: "{}",
 	})

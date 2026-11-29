@@ -1,10 +1,9 @@
 // Tests for the SQL storage adapter: update, delete and metadata scenarios
-// (tests-specs sections 3.3 "GORM Gen / SQLite" and 3.4 "Data integrity").
+// (tests-specs sections 3.3 "GORM Gen" and 3.4 "Data integrity").
 //
-// The adapter is exercised against a SQLite database file in t.TempDir():
-// an in-memory database would be shared across the connections of the GORM
-// pool and is not deterministic between tests, so a temp file gives clean
-// isolation. Every error is checked through errors.Is against the format
+// The adapter is exercised against the PostgreSQL instance provided by
+// docker-compose.yml; every test runs on a clean database (see SetupTest in
+// sql_test.go). Every error is checked through errors.Is against the format
 // sentinels.
 package sql
 
