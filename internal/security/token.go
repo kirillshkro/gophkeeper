@@ -38,7 +38,7 @@ func VerifyToken(signature, payload, key []byte) error {
 	if err := validateSignatureKey(key); err != nil {
 		return err
 	}
-	if signature == nil || payload == nil || len(payload) == 0 {
+	if signature == nil || len(payload) == 0 {
 		return ErrInvalidSignature
 	}
 	m := hmac.New(sha256.New, key)
