@@ -3,11 +3,22 @@ package storage
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/kirillshkro/gophkeeper/internal/storage/format"
 )
+
+// envDefault returns the value of the environment variable name or def when it
+// is unset or empty.
+func envDefault(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
 
 // TestNewStorage checks that the factory creates each adapter and that an
 // unknown storage type fails with ErrUnknownStorageType.
@@ -16,8 +27,16 @@ func TestNewStorage(t *testing.T) {
 	dir := t.TempDir()
 
 	t.Run("sql", func(t *testing.T) {
+		password := os.Getenv("SQL_PASSWORD")
+		if password == "" {
+			t.Skip("SQL_PASSWORD is not set; skipping SQL storage (needs PostgreSQL)")
+		}
+		dsn := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable",
+			envDefault("SQL_USER", "postgres"), password,
+			envDefault("SQL_HOST", "127.0.0.1"), envDefault("SQL_PORT", "5432"),
+			envDefault("SQL_DB", "gophkeeper"))
 		cfg := validConfig()
-		cfg.Path = filepath.Join(dir, "db.sqlite")
+		cfg.Path = dsn
 		s, err := NewStorage(cfg)
 		if err != nil {
 			t.Fatalf("NewStorage() = %v, want nil", err)
