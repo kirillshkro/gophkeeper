@@ -6,3 +6,9 @@ internal/sync/mocks/
 internal/user/mocks/
 internal/storage/sql/items.gen.go
 internal/storage/sql/gen.go
+# PostgreSQL integration-test secrets and local database artifacts.
+secrets/
+*.sqlite
+*.db
+.env
+
