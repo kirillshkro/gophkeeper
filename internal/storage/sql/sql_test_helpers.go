@@ -1,10 +1,16 @@
 package sql
 
 import (
+	"fmt"
+	"os"
 	"testing"
+
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 
 	"github.com/kirillshkro/gophkeeper/internal/data"
 	"github.com/kirillshkro/gophkeeper/internal/security"
+	"github.com/kirillshkro/gophkeeper/internal/storage/sql/model"
 )
 
 // testOwnerID is the owner identifier used by every fixture of this file.
@@ -15,6 +21,68 @@ const testOtherID = "other"
 
 // testKey is the master key used by every fixture of this file.
 var testKey = make([]byte, security.MasterKeyLen)
+
+// Connection parameters of the PostgreSQL instance used by the integration
+// tests. They are read from the environment so the tests can be pointed at any
+// database; the compose stack in docker-compose.yml provides one. The password
+// is stored as a Docker secret (secrets/db_password) and exported as
+// SQL_PASSWORD, so it never appears in the source tree.
+const (
+	envSQLHost     = "SQL_HOST"
+	envSQLPort     = "SQL_PORT"
+	envSQLUser     = "SQL_USER"
+	envSQLPassword = "SQL_PASSWORD"
+	envSQLDB       = "SQL_DB"
+)
+
+// envValue returns the value of the environment variable name or def when it
+// is unset or empty.
+func envValue(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+// testDSN builds the PostgreSQL DSN from the SQL_* environment variables.
+func testDSN() string {
+	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable",
+		envValue(envSQLUser, "postgres"),
+		envValue(envSQLPassword, ""),
+		envValue(envSQLHost, "127.0.0.1"),
+		envValue(envSQLPort, "5432"),
+		envValue(envSQLDB, "gophkeeper"),
+	)
+}
+
+// requireDSN skips the test when no PostgreSQL password is configured.
+func requireDSN(t *testing.T) {
+	t.Helper()
+	if envValue(envSQLPassword, "") == "" {
+		t.Skip("SQL_PASSWORD is not set; skipping PostgreSQL integration tests")
+	}
+}
+
+// openTestDB opens a raw PostgreSQL connection at dsn for direct row
+// manipulation. AllowGlobalUpdate permits clearing the whole items table
+// (a delete without a WHERE clause) in the test setup.
+func openTestDB(t *testing.T, dsn string) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{AllowGlobalUpdate: true})
+	if err != nil {
+		t.Fatalf("gorm.Open: %v", err)
+	}
+	return db
+}
+
+// insertRow inserts a raw row into the items table.
+func insertRow(t *testing.T, dsn string, row *model.Item) {
+	t.Helper()
+	db := openTestDB(t, dsn)
+	if err := db.Table("items").Create(row).Error; err != nil {
+		t.Fatalf("insert row: %v", err)
+	}
+}
 
 // setOwner replaces the owner of the item via a type switch.
 func setOwner(item data.Item, ownerID string) {
