@@ -4,3 +4,5 @@ internal/authz/mocks/
 internal/storage/mocks/
 internal/sync/mocks/
 internal/user/mocks/
+internal/storage/sql/items.gen.go
+internal/storage/sql/gen.go
