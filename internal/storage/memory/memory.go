@@ -99,6 +99,13 @@ func (m *Memory) Update(id string, item data.Item) error {
 		m.log.Error("update failed", "err", format.ErrConflict)
 		return format.ErrConflict
 	}
+	// The item is stored with the next version: the caller's item is
+	// updated with the new version and timestamp.
+	core := format.CoreOf(item)
+	if core == nil {
+		return format.ErrCorruptData
+	}
+	core.Bump()
 	encrypted, err = format.EncryptItem(m.key, item)
 	if err != nil {
 		m.log.Error("update failed", "err", err)
