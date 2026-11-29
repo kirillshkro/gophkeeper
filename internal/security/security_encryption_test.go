@@ -18,7 +18,7 @@ func TestSecurity_EncryptDecrypt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateMasterKey: %v", err)
 	}
-	wrongKey := make([]byte, masterKeyLen)
+	wrongKey := make([]byte, MasterKeyLen)
 	copy(wrongKey, "0123456789abcdef")
 
 	cases := []struct {
@@ -131,8 +131,8 @@ func TestSecurity_GenerateMasterKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateMasterKey: %v", err)
 	}
-	if len(k1) != masterKeyLen {
-		t.Fatalf("key length %d, want %d", len(k1), masterKeyLen)
+	if len(k1) != MasterKeyLen {
+		t.Fatalf("key length %d, want %d", len(k1), MasterKeyLen)
 	}
 	k2, err := GenerateMasterKey()
 	if err != nil {
