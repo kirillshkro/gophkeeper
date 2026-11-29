@@ -1,0 +1,32 @@
+# Docker Compose stack for the PostgreSQL integration tests of the SQL
+# storage adapter (internal/storage/sql).
+#
+# The database password is kept out of the source tree and stored as a Docker
+# secret (secrets/db_password). The postgres service reads it through
+# POSTGRES_PASSWORD_FILE, so the credential never appears in the compose file
+# or in environment variables.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: gophkeeper
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    ports:
+      - "127.0.0.1:5432:5432"
+    secrets:
+      - db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+volumes:
+  pg_data:
+
+secrets:
+  db_password:
+    file: secrets/db_password
