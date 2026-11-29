@@ -15,7 +15,7 @@ import (
 	"log/slog"
 	"time"
 
-	"gorm.io/driver/sqlite"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
 	"github.com/kirillshkro/gophkeeper/internal/data"
@@ -39,7 +39,10 @@ type SQL struct {
 // the model migration and returns the SQL storage scoped to ownerID that
 // encrypts payloads with key.
 func New(dsn string, key []byte, ownerID string, log *slog.Logger) (*SQL, error) {
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+		PrepareStmt:    true,
+		TranslateError: true,
+	})
 	if err != nil {
 		return nil, err
 	}
