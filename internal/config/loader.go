@@ -15,6 +15,7 @@ type iniSection struct {
 	items map[string]string
 }
 
+// IniFile is a map of section name to key-value pairs parsed from an INI file.
 type IniFile map[string]*iniSection
 
 // parseINI reads the file at path and returns a map of section name to
@@ -84,46 +85,55 @@ func getStr(s *iniSection, key, def string) string {
 }
 
 // getDuration returns the duration for key in section, or def when absent.
-// It parses human-readable durations like "5m" or "1h".
-func getDuration(s *iniSection, key string, def time.Duration) time.Duration {
+// It parses human-readable durations like "5m" or "1h". It returns
+// ErrConfigInvalid when the value is present but cannot be parsed.
+func getDuration(s *iniSection, key string, def time.Duration) (time.Duration, error) {
 	if s == nil {
-		return def
+		return def, nil
 	}
-	if v, ok := s.items[key]; ok {
-		d, err := time.ParseDuration(v)
-		if err == nil {
-			return d
-		}
+	v, ok := s.items[key]
+	if !ok {
+		return def, nil
 	}
-	return def
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return def, fmt.Errorf("%w: invalid duration %q", ErrConfigInvalid, v)
+	}
+	return d, nil
 }
 
 // getInt returns the integer for key in section, or def when absent.
-func getInt(s *iniSection, key string, def int) int {
+// It returns ErrConfigInvalid when the value is present but cannot be parsed.
+func getInt(s *iniSection, key string, def int) (int, error) {
 	if s == nil {
-		return def
+		return def, nil
 	}
-	if v, ok := s.items[key]; ok {
-		n, err := strconv.Atoi(v)
-		if err == nil {
-			return n
-		}
+	v, ok := s.items[key]
+	if !ok {
+		return def, nil
 	}
-	return def
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return def, fmt.Errorf("%w: invalid integer %q", ErrConfigInvalid, v)
+	}
+	return n, nil
 }
 
 // getInt64 returns the int64 for key in section, or def when absent.
-func getInt64(s *iniSection, key string, def int64) int64 {
+// It returns ErrConfigInvalid when the value is present but cannot be parsed.
+func getInt64(s *iniSection, key string, def int64) (int64, error) {
 	if s == nil {
-		return def
+		return def, nil
 	}
-	if v, ok := s.items[key]; ok {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err == nil {
-			return n
-		}
+	v, ok := s.items[key]
+	if !ok {
+		return def, nil
 	}
-	return def
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return def, fmt.Errorf("%w: invalid integer %q", ErrConfigInvalid, v)
+	}
+	return n, nil
 }
 
 // LoadServerConfig reads the INI file at path and returns a ServerConfig.
@@ -134,7 +144,9 @@ func getInt64(s *iniSection, key string, def int64) int64 {
 //	[storage] — type, path, format.
 //	[tls] — certificate and key paths.
 //
-// Missing sections or keys are filled with defaults.
+// Missing sections or keys are filled with defaults. It returns
+// ErrConfigMissing when the file does not exist and ErrConfigInvalid when a
+// value is present but cannot be parsed.
 func LoadServerConfig(path string) (ServerConfig, error) {
 	sections, err := parseINI(path)
 	if err != nil {
@@ -146,16 +158,25 @@ func LoadServerConfig(path string) (ServerConfig, error) {
 	tls := getSection(sections, "tls")
 
 	cfg := ServerConfig{
-		ListenAddr:      getStr(srv, "listen_addr", ":8080"),
-		TokenTTL:        getDuration(srv, "token_ttl", 24*time.Hour),
-		RateLimitMax:    getInt(srv, "rate_limit_max", 100),
-		RateLimitWindow: getDuration(srv, "rate_limit_window", time.Minute),
-		DataLimit:       getInt64(srv, "data_limit", 1<<20), // 1 MB default
-		StorageType:     StorageType(getStr(sto, "type", string(StorageMemory))),
-		StoragePath:     getStr(sto, "path", ""),
-		Format:          Format(getStr(sto, "format", string(FormatJSON))),
-		TLSCert:         getStr(tls, "cert", ""),
-		TLSKey:          getStr(tls, "key", ""),
+		ListenAddr:  getStr(srv, "listen_addr", ":8080"),
+		StorageType: StorageType(getStr(sto, "type", string(StorageMemory))),
+		StoragePath: getStr(sto, "path", ""),
+		Format:      Format(getStr(sto, "format", string(FormatJSON))),
+		TLSCert:     getStr(tls, "cert", ""),
+		TLSKey:      getStr(tls, "key", ""),
+	}
+
+	if cfg.TokenTTL, err = getDuration(srv, "token_ttl", 24*time.Hour); err != nil {
+		return ServerConfig{}, err
+	}
+	if cfg.RateLimitMax, err = getInt(srv, "rate_limit_max", 100); err != nil {
+		return ServerConfig{}, err
+	}
+	if cfg.RateLimitWindow, err = getDuration(srv, "rate_limit_window", time.Minute); err != nil {
+		return ServerConfig{}, err
+	}
+	if cfg.DataLimit, err = getInt64(srv, "data_limit", 1<<20); err != nil {
+		return ServerConfig{}, err
 	}
 	return cfg, nil
 }
@@ -168,7 +189,9 @@ func LoadServerConfig(path string) (ServerConfig, error) {
 //	[storage] — type, path, format.
 //	[auth] — authentication token.
 //
-// Missing sections or keys are filled with defaults.
+// Missing sections or keys are filled with defaults. It returns
+// ErrConfigMissing when the file does not exist and ErrConfigInvalid when a
+// value is present but cannot be parsed.
 func LoadClientConfig(path string) (ClientConfig, error) {
 	sections, err := parseINI(path)
 	if err != nil {
@@ -180,13 +203,18 @@ func LoadClientConfig(path string) (ClientConfig, error) {
 	auth := getSection(sections, "auth")
 
 	cfg := ClientConfig{
-		ServerAddr:   getStr(cli, "server_addr", "http://localhost:8080"),
-		StorageType:  StorageType(getStr(sto, "type", string(StorageMemory))),
-		StoragePath:  getStr(sto, "path", ""),
-		Format:       Format(getStr(sto, "format", string(FormatJSON))),
-		Token:        getStr(auth, "token", ""),
-		SyncInterval: getDuration(cli, "sync_interval", 5*time.Minute),
-		HTTPTimeout:  getDuration(cli, "http_timeout", 30*time.Second),
+		ServerAddr:  getStr(cli, "server_addr", "http://localhost:8080"),
+		StorageType: StorageType(getStr(sto, "type", string(StorageMemory))),
+		StoragePath: getStr(sto, "path", ""),
+		Format:      Format(getStr(sto, "format", string(FormatJSON))),
+		Token:       getStr(auth, "token", ""),
+	}
+
+	if cfg.SyncInterval, err = getDuration(cli, "sync_interval", 5*time.Minute); err != nil {
+		return ClientConfig{}, err
+	}
+	if cfg.HTTPTimeout, err = getDuration(cli, "http_timeout", 30*time.Second); err != nil {
+		return ClientConfig{}, err
 	}
 	return cfg, nil
 }
