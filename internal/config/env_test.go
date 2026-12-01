@@ -26,7 +26,7 @@ func (s *EnvSuite) TestMergeServerEnv() {
 	s.T().Setenv("GOPHK_STORAGE_TYPE", "sql")
 
 	cfg := validServerConfig()
-	MergeServerEnv(&cfg)
+	s.NoError(MergeServerEnv(&cfg))
 
 	s.Equal(":3000", cfg.ListenAddr)
 	s.Equal(2*time.Hour, cfg.TokenTTL)
@@ -43,11 +43,23 @@ func (s *EnvSuite) TestMergeClientEnv() {
 	s.T().Setenv("GOPHK_SYNC_INTERVAL", "1m")
 
 	cfg := validClientConfig()
-	MergeClientEnv(&cfg)
+	s.NoError(MergeClientEnv(&cfg))
 
 	s.Equal("https://prod.example.com", cfg.ServerAddr)
 	s.Equal("envtoken", cfg.Token)
 	s.Equal(1*time.Minute, cfg.SyncInterval)
+}
+
+func (s *EnvSuite) TestMergeServerEnv_InvalidTokenTTL() {
+	s.T().Setenv("GOPHK_TOKEN_TTL", "not-a-duration")
+	cfg := validServerConfig()
+	s.ErrorIs(MergeServerEnv(&cfg), ErrConfigInvalid)
+}
+
+func (s *EnvSuite) TestMergeClientEnv_InvalidSyncInterval() {
+	s.T().Setenv("GOPHK_SYNC_INTERVAL", "not-a-duration")
+	cfg := validClientConfig()
+	s.ErrorIs(MergeClientEnv(&cfg), ErrConfigInvalid)
 }
 
 // validServerConfig returns a ServerConfig that passes ValidateServer.
