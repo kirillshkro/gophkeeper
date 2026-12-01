@@ -12,15 +12,6 @@ import (
 // LoaderSuite holds tests for config loading from INI files.
 type LoaderSuite struct {
 	suite.Suite
-	tmpDir string
-}
-
-// SetupTest creates a temporary directory for each test.
-func (s *LoaderSuite) SetupTest() {
-	s.tmpDir = os.TempDir()
-}
-
-func (*LoaderSuite) TearDownTest() {
 }
 
 func TestLoaderSuite(t *testing.T) {
@@ -59,6 +50,36 @@ func (s *LoaderSuite) TestLoadServerConfig_Defaults() {
 	s.Equal(StorageMemory, cfg.StorageType)
 }
 
+func (s *LoaderSuite) TestLoadServerConfig_InvalidTokenTTL() {
+	path := s.writeINI("[server]\ntoken_ttl = foo\n")
+	_, err := LoadServerConfig(path)
+	s.ErrorIs(err, ErrConfigInvalid)
+}
+
+func (s *LoaderSuite) TestLoadServerConfig_InvalidRateLimit() {
+	path := s.writeINI("[server]\nrate_limit_max = abc\n")
+	_, err := LoadServerConfig(path)
+	s.ErrorIs(err, ErrConfigInvalid)
+}
+
+func (s *LoaderSuite) TestLoadServerConfig_InvalidDataLimit() {
+	path := s.writeINI("[server]\ndata_limit = 12.5\n")
+	_, err := LoadServerConfig(path)
+	s.ErrorIs(err, ErrConfigInvalid)
+}
+
+func (s *LoaderSuite) TestLoadServerConfig_MalformedSection() {
+	path := s.writeINI("[server\n")
+	_, err := LoadServerConfig(path)
+	s.ErrorIs(err, ErrConfigInvalid)
+}
+
+func (s *LoaderSuite) TestLoadServerConfig_KeyOutsideSection() {
+	path := s.writeINI("listen_addr = :9090\n")
+	_, err := LoadServerConfig(path)
+	s.ErrorIs(err, ErrConfigInvalid)
+}
+
 // -----------------------------------------------------------------------
 // LoadClientConfig tests
 // -----------------------------------------------------------------------
@@ -90,13 +111,25 @@ func (s *LoaderSuite) TestLoadClientConfig_Defaults() {
 	s.Equal("", cfg.Token)
 }
 
+func (s *LoaderSuite) TestLoadClientConfig_InvalidSyncInterval() {
+	path := s.writeINI("[client]\nsync_interval = foo\n")
+	_, err := LoadClientConfig(path)
+	s.ErrorIs(err, ErrConfigInvalid)
+}
+
+func (s *LoaderSuite) TestLoadClientConfig_InvalidHTTPTimeout() {
+	path := s.writeINI("[client]\nhttp_timeout = bar\n")
+	_, err := LoadClientConfig(path)
+	s.ErrorIs(err, ErrConfigInvalid)
+}
+
 // -----------------------------------------------------------------------
 // Helpers
 // -----------------------------------------------------------------------
 
 // writeINI writes content to a temporary file and returns its path.
 func (s *LoaderSuite) writeINI(content string) string {
-	path := filepath.Join(s.tmpDir, "test.ini")
+	path := filepath.Join(s.T().TempDir(), "test.ini")
 	err := os.WriteFile(path, []byte(content), 0644)
 	s.NoError(err)
 	return path
