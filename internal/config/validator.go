@@ -8,22 +8,23 @@ import (
 	"time"
 )
 
-// Validate checks whether cfg is a well-formed server configuration.
+// ValidateServer checks whether cfg is a well-formed server configuration.
 //
 // It returns ErrConfigInvalid when:
 //   - ListenAddr is empty
-//   - StorageType is unknown
 //   - TokenTTL is zero or negative
 //   - RateLimitMax is non-positive
 //   - DataLimit is non-positive
 //   - TLS cert/key are set but one is missing
-//   - Format is set but unknown (only for file storage)
+//   - Format is unknown for file storage
+//
+// It returns ErrUnknownStorageType when the storage type is unknown.
 func ValidateServer(cfg ServerConfig) error {
 	if cfg.ListenAddr == "" {
 		return fmt.Errorf("%w: listen_addr is empty", ErrConfigInvalid)
 	}
 	if !cfg.StorageType.IsKnown() {
-		return fmt.Errorf("%w: storage type %q", ErrConfigInvalid, cfg.StorageType)
+		return fmt.Errorf("%w: storage type %q", ErrUnknownStorageType, cfg.StorageType)
 	}
 	if cfg.TokenTTL <= 0 {
 		return fmt.Errorf("%w: token_ttl must be positive", ErrConfigInvalid)
@@ -44,14 +45,15 @@ func ValidateServer(cfg ServerConfig) error {
 	return nil
 }
 
-// Validate checks whether cfg is a well-formed client configuration.
+// ValidateClient checks whether cfg is a well-formed client configuration.
 //
 // It returns ErrConfigInvalid when:
 //   - ServerAddr is empty or not a valid URL
-//   - StorageType is unknown
 //   - SyncInterval is zero or negative
 //   - HTTPTimeout is zero or negative
-//   - Format is set but unknown (only for file storage)
+//   - Format is unknown for file storage
+//
+// It returns ErrUnknownStorageType when the storage type is unknown.
 func ValidateClient(cfg ClientConfig) error {
 	if cfg.ServerAddr == "" {
 		return fmt.Errorf("%w: server_addr is empty", ErrConfigInvalid)
@@ -60,7 +62,7 @@ func ValidateClient(cfg ClientConfig) error {
 		return fmt.Errorf("%w: server_addr is not a valid URL: %w", ErrConfigInvalid, err)
 	}
 	if !cfg.StorageType.IsKnown() {
-		return fmt.Errorf("%w: storage type %q", ErrConfigInvalid, cfg.StorageType)
+		return fmt.Errorf("%w: storage type %q", ErrUnknownStorageType, cfg.StorageType)
 	}
 	if cfg.SyncInterval <= 0 {
 		return fmt.Errorf("%w: sync_interval must be positive", ErrConfigInvalid)
@@ -87,24 +89,32 @@ func ValidateClient(cfg ClientConfig) error {
 //	GOPHK_STORAGE_FORMAT — storage format
 //	GOPHK_TLS_CERT       — TLS certificate path
 //	GOPHK_TLS_KEY        — TLS key path
-func MergeServerEnv(cfg *ServerConfig) {
+//
+// It returns ErrConfigInvalid when a value is present but cannot be parsed.
+func MergeServerEnv(cfg *ServerConfig) error {
 	if v := getenv("GOPHK_SERVER_ADDR"); v != "" {
 		cfg.ListenAddr = v
 	}
 	if v := getenv("GOPHK_TOKEN_TTL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			cfg.TokenTTL = d
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("%w: invalid token_ttl %q", ErrConfigInvalid, v)
 		}
+		cfg.TokenTTL = d
 	}
 	if v := getenv("GOPHK_RATE_LIMIT_MAX"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			cfg.RateLimitMax = n
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("%w: invalid rate_limit_max %q", ErrConfigInvalid, v)
 		}
+		cfg.RateLimitMax = n
 	}
 	if v := getenv("GOPHK_DATA_LIMIT"); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			cfg.DataLimit = n
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%w: invalid data_limit %q", ErrConfigInvalid, v)
 		}
+		cfg.DataLimit = n
 	}
 	if v := getenv("GOPHK_STORAGE_TYPE"); v != "" {
 		cfg.StorageType = StorageType(v)
@@ -121,6 +131,7 @@ func MergeServerEnv(cfg *ServerConfig) {
 	if v := getenv("GOPHK_TLS_KEY"); v != "" {
 		cfg.TLSKey = v
 	}
+	return nil
 }
 
 // MergeClientEnv overlays environment variables onto cfg.
@@ -134,7 +145,9 @@ func MergeServerEnv(cfg *ServerConfig) {
 //	GOPHK_TOKEN          — authentication token
 //	GOPHK_SYNC_INTERVAL  — sync interval (duration string)
 //	GOPHK_HTTP_TIMEOUT   — HTTP timeout (duration string)
-func MergeClientEnv(cfg *ClientConfig) {
+//
+// It returns ErrConfigInvalid when a value is present but cannot be parsed.
+func MergeClientEnv(cfg *ClientConfig) error {
 	if v := getenv("GOPHK_SERVER_ADDR"); v != "" {
 		cfg.ServerAddr = v
 	}
@@ -151,15 +164,20 @@ func MergeClientEnv(cfg *ClientConfig) {
 		cfg.Token = v
 	}
 	if v := getenv("GOPHK_SYNC_INTERVAL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			cfg.SyncInterval = d
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("%w: invalid sync_interval %q", ErrConfigInvalid, v)
 		}
+		cfg.SyncInterval = d
 	}
 	if v := getenv("GOPHK_HTTP_TIMEOUT"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			cfg.HTTPTimeout = d
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("%w: invalid http_timeout %q", ErrConfigInvalid, v)
 		}
+		cfg.HTTPTimeout = d
 	}
+	return nil
 }
 
 // getenv returns the value of the environment variable name or "" when
