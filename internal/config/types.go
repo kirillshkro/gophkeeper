@@ -1,6 +1,10 @@
 package config
 
-import "time"
+import (
+	"time"
+
+	"github.com/kirillshkro/gophkeeper/internal/storage/format"
+)
 
 // StorageType represents the type of data storage.
 type StorageType string
@@ -24,20 +28,18 @@ func (st StorageType) IsKnown() bool {
 	}
 }
 
-// Format represents the serialization format for file storage.
-type Format string
+// Format is the serialization format for file storage.
+//
+// It aliases format.Format from the storage package so that the configuration
+// validation shares the same format types as the storage factory.
+type Format = format.Format
 
 const (
 	// FormatJSON stores items in a JSON document.
-	FormatJSON Format = "json"
+	FormatJSON = format.FormatJSON
 	// FormatBinary stores items in a compact binary format.
-	FormatBinary Format = "binary"
+	FormatBinary = format.FormatBinary
 )
-
-// IsKnown reports whether f is a supported format.
-func (f Format) IsKnown() bool {
-	return f == FormatJSON || f == FormatBinary
-}
 
 // ServerConfig holds the configuration for the GophKeeper server.
 //
