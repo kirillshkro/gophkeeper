@@ -34,7 +34,7 @@ func (s *ValidateSuite) TestValidateServer_EmptyListenAddr() {
 func (s *ValidateSuite) TestValidateServer_UnknownStorageType() {
 	cfg := validServerConfig()
 	cfg.StorageType = StorageType("bogus")
-	s.ErrorIs(ValidateServer(cfg), ErrConfigInvalid)
+	s.ErrorIs(ValidateServer(cfg), ErrUnknownStorageType)
 }
 
 func (s *ValidateSuite) TestValidateServer_ZeroTokenTTL() {
@@ -93,7 +93,7 @@ func (s *ValidateSuite) TestValidateClient_InvalidURL() {
 func (s *ValidateSuite) TestValidateClient_UnknownStorageType() {
 	cfg := validClientConfig()
 	cfg.StorageType = StorageType("bogus")
-	s.ErrorIs(ValidateClient(cfg), ErrConfigInvalid)
+	s.ErrorIs(ValidateClient(cfg), ErrUnknownStorageType)
 }
 
 func (s *ValidateSuite) TestValidateClient_ZeroSyncInterval() {
