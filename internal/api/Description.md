@@ -55,7 +55,7 @@ Concerns.
 - `type Server struct{...}` с методом `Serve() error`.
 - Хендлеры: `HandleRegister`, `HandleLogin`, `HandleData` (CRUD),
   `HandleSync`, `HandleFetch`.
-- Использование `net/http` + `encoding/json` (или формат из `protocol`).
+- Использование `Gin` + `encoding/json` (или формат из `protocol`).
 - Middleware: `AuthMiddleware`, `AuthzMw`.
 
 ## Зависимости
@@ -65,4 +65,4 @@ Concerns.
 - `gophkeeper/internal/user`, `gophkeeper/internal/sync`,
   `gophkeeper/internal/data`, `gophkeeper/internal/storage`,
   `gophkeeper/internal/config`.
-- Стандартная библиотека `net/http`.
+- Библиотека Gin.
