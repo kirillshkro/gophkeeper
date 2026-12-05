@@ -54,4 +54,4 @@
 - `gophkeeper/internal/config`.
 - `gophkeeper/internal/storage`.
 - `gophkeeper/internal/user`, `auth`, `authz`, `sync` (через `api`).
-- Стандартная библиотека `net/http`, `os/signal`, `slog`.
+- Стандартная библиотека `net/http`, `Gin`, `os/signal`, `slog`.
