@@ -22,3 +22,21 @@ func DefaultServerConfig() ServerConfig {
 		DataLimit:       1 << 20,
 	}
 }
+
+// DefaultClientConfig returns the default client configuration.
+//
+// The defaults let the client run out of the box: it connects to
+// http://localhost:8080, keeps the items in memory and uses a 30 second HTTP
+// timeout. The values mirror the defaults of LoadClientConfig so that a run
+// without a configuration file behaves the same as a run with an empty one.
+func DefaultClientConfig() ClientConfig {
+	return ClientConfig{
+		ServerAddr:   "http://localhost:8080",
+		StorageType:  StorageMemory,
+		StoragePath:  "",
+		Format:       FormatJSON,
+		Token:        "",
+		SyncInterval: 5 * time.Minute,
+		HTTPTimeout:  30 * time.Second,
+	}
+}
