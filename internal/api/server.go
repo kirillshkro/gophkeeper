@@ -150,12 +150,23 @@ func (s *Server) authzMw() gin.HandlerFunc {
 	return AuthzMw(s.log)
 }
 
+// HTTP returns the underlying HTTP server of the API.
+//
+// The server is created on the first call, so that Serve, Shutdown and any
+// external caller share the same instance. It listens on the address from
+// the configuration and serves the registered routes.
+func (s *Server) HTTP() *http.Server {
+	if s.http == nil {
+		s.http = &http.Server{Addr: s.cfg.ListenAddr, Handler: s.router}
+	}
+	return s.http
+}
+
 // Serve starts the HTTP server on the configured address and blocks until it
 // shuts down. It returns nil on a clean shutdown (http.ErrServerClosed) and an
 // error otherwise.
 func (s *Server) Serve() error {
-	s.http = &http.Server{Addr: s.cfg.ListenAddr, Handler: s.router}
-	if err := s.http.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := s.HTTP().ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return err
 	}
 	return nil
